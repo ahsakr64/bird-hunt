@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bird Hunt</title>
+<meta name="claude:search" content="A simple cartoon bird hunting arcade game. Aim with a mouse or finger and fire a shotgun at birds flying over a marsh at dusk. Play 10 stages of 30 seconds each, every one harder, and see your total birds shot at the end.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;overflow:hidden;background:#23344d}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair;user-select:none;-webkit-user-select:none}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Bird hunting game. Tap or click to shoot. Press R to reload."></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+let W,H,U,birds=[],pellets=[],shots=[],notes=[],aim={x:0,y:0},shells=2,score=0,time=60,state='start',reload=0,flash=0,spawn=0,best=0,last=0,endAt=0;
+try{best=+localStorage.getItem('birdhunt-best')||0}catch(e){}
+function size(){const r=c.getBoundingClientRect(),d=devicePixelRatio||1;W=r.width;H=r.height;U=Math.max(.8,Math.min(1.3,Math.min(W,H)/600));c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0);aim={x:W/2,y:H/2}}
+addEventListener('resize',size);size();
+
+var stage=1,base=0;
+const coarse=matchMedia('(pointer:coarse)').matches,upright=()=>coarse&&H>W;
+function start(){if(state==='clear')stage++;else{stage=1;score=0}base=score;birds=[];pellets=[];shots=[];notes=[];shells=2;time=30;reload=0;spawn=0;state='play'}
+// three ranges: bird size and pellet travel time (game-exaggerated)
+const RANGE=[{n:'Near',m:15,s:1.25,t:.10},{n:'Mid',m:30,s:.8,t:.22},{n:'Far',m:45,s:.52,t:.40}];
+function addBird(){
+  const q=Math.random(),come=q<.3?1:0,r=Math.random(),z=come>0?2:come<0?0:r<.7?2:r<.9?1:0,dir=Math.random()<.5?1:-1;
+  // crossers fly level; incomers start far off and grow as they approach
+  const x=come?W*(.2+Math.random()*.6):dir>0?-60:W+60,y=H*(.14+z*.06+Math.random()*.22);
+  birds.push({x,y,vx:come?0:dir*(Math.random()<.65?.52+Math.random()*.2:.26+Math.random()*.2)*Math.max(W,600)*(coarse?.8:1),vy:0,come,t:Math.random()*6,z,s:(come>0?.31:come<0?1.5:RANGE[z].s)*U,hit:false,kind:Math.random()*4|0});
+  const n=birds[birds.length-1];n.hen=n.kind>0;n.vx*=Math.min(1.6,.8+stage*.08);if(n.kind===2)n.s*=1.15;
+  birds.sort((a,b)=>b.z-a.z);
+}
+let ac;
+function audio(){try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();if(ac.state!=='running')ac.resume()}catch(e){}return ac}
+// phones only unlock sound when the finger lifts
+for(const ev of ['pointerup','touchend','keydown'])addEventListener(ev,audio);
+function boom(){
+  const A=audio();if(!A)return;
+  const R=A.sampleRate,n=R*1.8|0,dry=new Float32Array(n),buf=A.createBuffer(1,n,R),d=buf.getChannelData(0);
+  const k=hz=>1-Math.exp(-6.283*hz/R),k1=k(1400),k2=k(180),ke=k(900);let mid=0,low=0;
+  // muzzle crack + powder blast + chest thump + low rumble, driven into clipping
+  for(let i=0;i<n;i++){const s=i/R,w=Math.random()*2-1;mid+=k1*(w-mid);low+=k2*(w-low);
+    dry[i]=Math.tanh(1.8*(w*1.6*Math.exp(-s*160)+mid*2.6*Math.exp(-s*18)+low*3.5*Math.exp(-s*5)
+      +Math.sin(6.283*(42*s+5*(1-Math.exp(-s*22))))*Math.exp(-s*11)))*Math.min(1,s*2000)}
+  d.set(dry);
+  // muffled echoes coming back off the tree line
+  for(const [sec,v] of [[.13,.22],[.31,.16],[.58,.1],[.92,.06]]){const o=sec*R|0;let e=0;
+    for(let i=o;i<n;i++){e+=ke*(dry[i-o]-e);d[i]+=e*v}}
+  for(let i=0;i<n;i++)d[i]=Math.max(-1,Math.min(1,d[i]))*Math.min(1,(n-i)/(R*.2));
+  const src=A.createBufferSource();src.buffer=buf;src.connect(A.destination);src.start();
+}
+function doReload(){if(state==='play'&&shells<2&&reload<=0)reload=.5}
+function shoot(){
+  if(upright())return;
+  if(state!=='play'){if(performance.now()-endAt>700)start();return}
+  if(reload>0)return;
+  if(!shells){doReload();return}
+  shells--;flash=.09;boom();
+  // every pellet keeps its place in a pattern that opens with distance
+  const pat=[];for(let i=0;i<90;i++){const a=Math.random()*6.28,r=Math.min(2.2,Math.sqrt(-2*Math.log(1-Math.random()))*.65);pat.push([Math.cos(a)*r,Math.sin(a)*r])}
+  shots.push({x:aim.x,y:aim.y,t:0,z:0,got:0,near:null,nd:220*U,pat,from:muzzle()});
+  if(!shells)reload=.5;
+}
+const spread=t=>U*(10+170*t);
+function step(q,dt){
+  q.t+=dt;
+  while(q.z<3&&q.t>=RANGE[q.z].t){
+    const R=spread(RANGE[q.z].t);
+    for(const b of birds){if(b.hit||b.z!==q.z)continue;
+      const br=28*b.s,n=q.pat.filter(p=>Math.hypot(q.x+p[0]*R-b.x,q.y+p[1]*R-b.y)<br).length,d=Math.hypot(b.x-q.x,b.y-q.y);
+      if(n>0){b.hit=true;b.vx*=.35;b.vy=-50;score++;q.got++;notes.push({x:b.x,y:b.y-30,msg:RANGE[b.z].n+' hit, '+RANGE[b.z].m+' m',life:1})}
+      else if(d<q.nd){q.nd=d;q.near={msg:RANGE[b.z].n+' bird: '+((q.x-b.x)*b.vx+(q.y-b.y)*b.vy<0?'behind it':'ahead or off line'),x:q.x,y:q.y-R}}}
+    q.z++;
+  }
+  if(q.z<3||q.t<.8)return true;
+  if(!q.got&&q.near)notes.push({...q.near,life:1});
+  return false;
+}
+function move(e){const r=c.getBoundingClientRect();aim={x:e.clientX-r.left,y:e.clientY-r.top}}
+c.addEventListener('pointermove',move);
+c.addEventListener('pointerdown',e=>{move(e);if(e.button===2){doReload();return}shoot()});
+c.addEventListener('contextmenu',e=>e.preventDefault());
+addEventListener('keydown',e=>{if(e.key.toLowerCase()==='r')doReload();if(e.key===' '){e.preventDefault();shoot()}});
+
+function update(dt){
+  if(upright())return;
+  flash-=dt;sw=sw||{...aim};const e=1-Math.exp(-dt*13);sw={x:sw.x+(aim.x-sw.x)*e,y:sw.y+(aim.y-sw.y)*e};pellets=pellets.filter(p=>(p.life-=dt)>0);
+  if(state!=='play')return;
+  notes=notes.filter(n=>(n.life-=dt)>0);
+  shots=shots.filter(q=>step(q,dt));
+  time-=dt;
+  if(time<=0){state=stage<10?'clear':'over';time=0;endAt=performance.now();if(score>best){best=score;try{localStorage.setItem('birdhunt-best',best)}catch(e){}}}
+  if(reload>0&&(reload-=dt)<=0)shells=2;
+  if((spawn-=dt)<=0&&birds.length<Math.min(7,3+Math.ceil(stage/2))){addBird();spawn=(.6+Math.random())/(1+stage*.12)}
+  for(const b of birds)if(b.come&&!b.hit){b.s*=1+b.come*dt*.42*Math.min(1.8,.9+stage*.09);b.x+=b.come*(b.x-W/2)*dt*.15;b.z=b.s<.65*U?2:b.s<1*U?1:0}
+  birds=birds.filter(b=>!b.come||b.hit||(b.s<1.7*U&&b.s>.3*U));
+  for(const b of birds){b.t+=dt*(b.vx*b.vx>(W*.45)**2?22:15);if(b.hit)b.vy+=600*dt;b.x+=b.vx*dt;b.y+=b.vy*dt;if(!b.hit&&b.vy>0&&b.y>H*.68)b.vy*=-1}
+  birds=birds.filter(b=>b.x>-70&&b.x<W+70&&b.y>-70&&b.y<H);
+}
+function poly(col,pts){g.fillStyle=col;g.beginPath();pts.forEach((p,i)=>i?g.lineTo(...p):g.moveTo(...p));g.fill()}
+function oval(col,x,y,rx,ry){g.fillStyle=col;g.beginPath();g.ellipse(x,y,rx,ry,0,0,6.29);g.fill()}
+function shade(x1,y1,x2,y2,...cols){const l=g.createLinearGradient(x1,y1,x2,y2);cols.forEach((col,i)=>l.addColorStop(i/(cols.length-1),col));return l}
+function shape(fill,d){g.fillStyle=fill;g.fill(new Path2D(d))}
+function wing(f,far){
+  g.save();g.translate(2,-4);g.scale(1,f);if(far)g.translate(7,0);
+  shape(far?'#4a4038':shade(0,0,0,-48,'#8d7a66','#6b5c4e','#2e2823'),'M-12 0C-12-20-22-36-34-50C-14-46 8-30 14-2Z');
+  if(!far){shape('#34449a','M-11-6L8-9L5-15L-13-12Z');g.strokeStyle='#d8cdbb';g.lineWidth=.8;
+    for(let i=0;i<6;i++){g.beginPath();g.moveTo(-10+i*4,-14-i);g.lineTo(-30+i*4,-46+i*3);g.stroke()}}
+  g.restore();
+}
+function drawFront(b){
+  g.save();g.translate(b.x,b.y);g.scale(b.s,b.s);if(b.hit)g.rotate(b.t*.5);
+  else g.globalAlpha=Math.max(0,Math.min(1,(1.7*U-b.s)*4/U,(b.s-.3*U)*5/U));
+  const f=b.hit?8:Math.sin(b.t)*20;
+  for(const d of [1,-1]){g.save();g.scale(d,1);
+    shape('#6b5c4e',`M8-4Q26 ${-14-f} 54 ${-f}Q32 ${2-f/2} 8 6Z`);
+    shape('#2e2823',`M38 ${-6-f*.9}L54 ${-f}L38 ${1-f*.7}Z`);g.restore()}
+  oval(b.hen?'#9a7a58':'#b9b2a6',0,2,12,11);if(!b.hen)oval('#5a2e22',0,0,10,8);
+  oval(b.hen?'#8a6c4e':'#14553f',0,-9,8,8);
+  if(b.come<0){oval(b.hen?'#8a6c4e':'#6b5c4e',0,1,11,10);oval('#111',0,6,6,5);poly('#eee',[[-7,8],[7,8],[0,17]]);g.restore();return}
+  poly(b.hen?'#c2772c':'#d9b23a',[[-4,-7],[4,-7],[0,0]]);
+  oval('#000',-3.5,-11,1.4,1.4);oval('#000',3.5,-11,1.4,1.4);
+  g.restore();
+}
+function drawBird(b){
+  if(b.come)return drawFront(b);
+  g.save();g.translate(b.x,b.y);g.scale((b.vx<0?-1:1)*b.s,b.s);
+  g.rotate(b.hit?b.t*.5:Math.atan2(b.vy,Math.abs(b.vx)));
+  const f=b.hit?.4:Math.sin(b.t);
+  wing(f*.9,true);
+  if(b.kind===3)shape('#8a5a2a','M-20-3L-78-10L-24 5Z');
+  shape('#2b241f','M-24-3L-44-8L-40 0L-43 6L-22 5Z');
+  shape(shade(0,-12,0,13,'#5d4c3e',['#b9b2a6','#9a7a58','#8a8276','#b4561f'][b.kind],['#e2ddd2','#b89a74','#d8d2c6','#d98a3a'][b.kind]),'M-28 0C-18-13 10-14 24-6C28 4 14 13-4 12C-16 11-24 7-28 0Z');
+  if(!b.hen)shape('#5a2e22','M12-10C24-9 29 0 20 8C14 4 10-2 12-10Z');
+  shape([shade(20,-20,36,-4,'#2f8f62','#0f4a38','#0a2c2a'),'#8a6c4e','#14120f','#12483c'][b.kind],'M16-8C22-14 24-19 32-18C40-17 41-8 34-6C29-5 26-3 24 1Z');
+  if(!b.hen){g.strokeStyle='#eee';g.lineWidth=2;g.beginPath();g.moveTo(18,-8);g.lineTo(26,-2);g.stroke()}
+  shape(b.hen?'#c2772c':'#d9b23a','M38-13C44-13 49-10 52-8C47-6 42-7 38-9Z');
+  if(b.kind===2)oval('#eee',29,-10,3,5);
+  if(b.kind===3){oval('#c62f24',34,-12,4,4)}
+  oval('#0b0b0b',34,-13,1.7,1.7);oval('#fff',34.5,-13.5,.5,.5);
+  g.strokeStyle='#0003';g.lineWidth=.6;
+  for(let x=-20;x<14;x+=5)for(let y=-5;y<9;y+=4){g.beginPath();g.arc(x+(y&4?2:0),y,2.6,-1.2,1.2);g.stroke()}
+  wing(f,false);
+  g.restore();
+}
+var sw;
+function hunter(){
+  const t=sw||aim;
+  const m=Math.min(H/420,W/300),x=W/2+(t.x-W/2)*.45-10*m,lift=Math.max(0,1-t.y/H)*H*.14,sy=H-4*m-lift,sx=x+16*m,py=sy-28*m;
+  const a=Math.atan2(Math.min(t.y,py-20)-py,t.x-sx);
+  return{m,x,sy,sx,py,a,f:Math.max(.5,Math.min(1.15,Math.hypot(t.x-sx,t.y-py)/(H*.65)))};
+}
+function muzzle(){const h=hunter();return[h.sx+Math.cos(h.a)*165*h.m*h.f,h.py+Math.sin(h.a)*165*h.m*h.f]}
+// a rounded, lit limb or garment piece with tapered ends
+function tube(x1,y1,w1,x2,y2,w2,d,mid,l){
+  const a=Math.atan2(y2-y1,x2-x1),nx=-Math.sin(a),ny=Math.cos(a),w=Math.max(w1,w2)/2;
+  const f=shade(x1-nx*w,y1-ny*w,x1+nx*w,y1+ny*w,d,l,mid,d);
+  poly(f,[[x1+nx*w1/2,y1+ny*w1/2],[x2+nx*w2/2,y2+ny*w2/2],[x2-nx*w2/2,y2-ny*w2/2],[x1-nx*w1/2,y1-ny*w1/2]]);
+  oval(f,x1,y1,w1/2,w1/2);oval(f,x2,y2,w2/2,w2/2);
+}
+function drawMan(){
+  const {m,x,sy,sx,a,f}=hunter(),c0=Math.cos(a),s0=Math.sin(a),kick=flash>0?9:0;
+  g.save();g.translate(x,sy);g.scale(m,m);
+  const gx=16,P=d=>[gx+c0*(d*f-kick),-28+s0*(d*f-kick)];
+  // gun: walnut stock at the shoulder, engraved receiver, two barrels
+  tube(...P(-6),24,...P(38),13,'#2a1206','#7a3f1a','#b06a32');
+  tube(...P(40),15,...P(68),13,'#3c4045','#9aa0a6','#eef0f2');
+  for(const d of [-3.6,3.6]){const [ax,ay]=P(68),[bx,by]=P(165),ox=-s0*d,oy=c0*d;
+    tube(ax+ox,ay+oy,7.4,bx+ox*.7,by+oy*.7,5,'#050608','#20252c','#77818e');oval('#000',bx+ox*.7,by+oy*.7,1.6,1.6)}
+  tube(...P(70),14,...P(102),11,'#2a1206','#7a3f1a','#a9652f');oval('#e0b84a',...P(162),1.8,1.8);
+  g.translate(2,-8);g.rotate((a+Math.PI/2)*.18);g.translate(-2,8);
+  // head from behind: neck, ear, hair, flat cap
+  tube(2,90,40,2,-22,15,'#7a4a30','#b57c58','#d29c75');
+  oval('#b57c58',-13,-30,4,6);oval('#b57c58',18,-30,4,6);
+  oval(shade(-14,0,18,0,'#1d120a','#5a3c22','#2a1a0e'),2,-30,15,17);
+  shape(shade(-18,-55,20,-30,'#7d6a4c','#54452f','#2c2418'),'M-16-34C-20-55 24-58 21-34Q2-42-16-34Z');
+  g.restore();
+}
+function text(s,x,y,size,align='center'){g.font=`700 ${size}px Georgia,serif`;g.textAlign=align;g.fillStyle='#fff6dc';g.fillText(s,x,y)}
+function draw(){
+  const sky=g.createLinearGradient(0,0,0,H*.8);
+  sky.addColorStop(0,'#23344d');sky.addColorStop(.65,'#8a6a86');sky.addColorStop(1,'#f0a860');
+  g.fillStyle=sky;g.fillRect(0,0,W,H);
+  oval('#ffd98a',W*.75,H*.7,42,42);
+  poly('#3d4a3a',[[0,H*.76],[W*.25,H*.69],[W*.55,H*.77],[W*.8,H*.71],[W,H*.76],[W,H],[0,H]]);
+  birds.sort((a,b)=>a.s-b.s);birds.forEach(drawBird);
+  g.strokeStyle='#1c2418';g.lineWidth=3;
+  for(let x=0;x<W;x+=9){g.beginPath();g.moveTo(x,H*.85);g.lineTo(x+Math.sin(x)*8,H*.79+Math.sin(x*7)*14);g.stroke()}
+  g.fillStyle='#1c2418';g.fillRect(0,H*.84,W,H*.16);
+  for(const q of shots){const k=Math.min(1,q.t/.1),R=spread(q.t),r=U*(2.8-3*Math.min(q.t,.4)),T=spread(Math.max(0,q.t-.05));
+    g.globalAlpha=Math.max(0,Math.min(1,(.8-q.t)*4));
+    g.strokeStyle='#fff6dc66';g.lineWidth=r;
+    for(const p of q.pat){const cx=q.from[0]+(q.x-q.from[0])*k,cy=q.from[1]+(q.y-q.from[1])*k;
+      if(k>=1){g.beginPath();g.moveTo(cx+p[0]*T,cy+p[1]*T);g.lineTo(cx+p[0]*R,cy+p[1]*R);g.stroke()}
+      oval('#fff6dc',cx+p[0]*R,cy+p[1]*R,r,r)}
+    g.globalAlpha=1}
+  if(flash>0){const [fx,fy]=muzzle();oval('#ffd34dcc',fx,fy,14*U,14*U);oval('#fff',fx,fy,6*U,6*U)}
+  drawMan();
+  g.strokeStyle='#fff';g.lineWidth=2;g.beginPath();g.arc(aim.x,aim.y,22,0,6.29);
+  for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]]){g.moveTo(aim.x+x*14,aim.y+y*14);g.lineTo(aim.x+x*30,aim.y+y*30)}
+  g.stroke();
+  text('Score '+score,16,32,22,'left');text(`Stage ${stage}/10`,W/2,32,18);text(Math.ceil(time)+'s',W-16,32,22,'right');
+  for(let i=0;i<2;i++){g.fillStyle=i<shells?'#c8362f':'#ffffff30';g.fillRect(16+i*22,H-52,14,30);if(i<shells){g.fillStyle='#d9ae4a';g.fillRect(16+i*22,H-30,14,8)}}
+  notes.forEach(n=>text(n.msg,n.x,n.y,18));
+  if(reload>0)text('Reloading…',W/2,H*.6,22);
+  if(state!=='play'){
+    g.fillStyle='#000a';g.fillRect(0,0,W,H);
+    text(state==='start'?'Bird Hunt':state==='clear'?`Stage ${stage} complete`:'All 10 stages done',W/2,H*.35,44);
+    if(state!=='start')text(state==='over'?`Total birds shot: ${score}`:`Birds this stage: ${score-base}`,W/2,H*.45,24);
+    text(state==='start'?'Tap or click to start':state==='clear'?`Tap for stage ${stage+1}`:'Tap or click to play again',W/2,H*.56,20);
+    text(state==='over'?`Best total: ${best}`:'10 stages, 30 seconds each.',W/2,H*.63,16);
+  }
+}
+function loop(t){const dt=Math.min((t-last)/1000,.05);last=t;update(dt);draw();if(upright()){g.fillStyle='#23344d';g.fillRect(0,0,W,H);text('Turn your phone sideways',W/2,H*.45,24);text('to play Bird Hunt',W/2,H*.45+34,18)}requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
