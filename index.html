@@ -56,13 +56,10 @@ function boom(){
   for(let i=0;i<n;i++)d[i]=Math.max(-1,Math.min(1,d[i]))*Math.min(1,(n-i)/(R*.2));
   const src=A.createBufferSource();src.buffer=buf;src.connect(A.destination);src.start();
 }
-let calib=false;
 function doReload(){if(state==='play'&&shells<2&&reload<=0)reload=.5}
 function shoot(){
   if(upright())return;
-  if(state!=='play'){if(performance.now()-endAt>700){
-    // with the gyro on, ask for a calibration tap before each stage
-    if(gy&&!calib){calib=true;endAt=performance.now()-300}else{calib=false;start()}}return}
+  if(state!=='play'){if(performance.now()-endAt>700)start();return}
   if(reload>0)return;
   if(!shells){doReload();return}
   sw={...aim};shells--;used++;flash=.09;boom();
@@ -255,7 +252,6 @@ function draw(){
     text(state==='start'?'Tap or click to start':state==='clear'?`Tap for stage ${stage+1}`:'Tap or click to play again',VW/2,VH*.56,20);
     text(state==='over'?`Best total: ${best}`:'10 stages, 30 seconds each.',VW/2,VH*.63,16);
   }
-  if(calib&&gy&&state!=='play'){g.fillStyle='#23344df2';g.fillRect(0,0,VW,VH);text('Calibrate your aim',VW/2,VH*.32,34);text('Hold the phone sideways, comfortably,',VW/2,VH*.48,19);text('and point it straight ahead.',VW/2,VH*.57,19);text('Then tap to set centre and start',VW/2,VH*.74,22)}
 }
 function loop(t){const dt=Math.min((t-last)/1000,.05);last=t;update(dt);draw();if(upright()){g.fillStyle='#23344d';g.fillRect(0,0,VW,VH);text('Turn your phone sideways',VW/2,VH*.45,24);text('to play Bird Hunt',VW/2,VH*.45+34,18)}requestAnimationFrame(loop)}
 requestAnimationFrame(loop);
