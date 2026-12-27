@@ -61,8 +61,8 @@ function doReload(){if(state==='play'&&shells<2&&reload<=0)reload=.5}
 function shoot(){
   if(upright())return;
   if(state!=='play'){if(performance.now()-endAt>700){
-    // gyro: aim at the circle once, before the first game
-    if(gy&&!cal&&!aiming){aiming=true;endAt=performance.now()-300}
+    // gyro: aim at the circle before every stage
+    if(gy&&!aiming){aiming=true;endAt=performance.now()-300}
     else{if(aiming){aiming=false;cal=true;yaw0=null}start()}}return}
   if(reload>0)return;
   if(!shells){doReload();return}
