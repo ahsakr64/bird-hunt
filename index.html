@@ -60,7 +60,7 @@ let aiming=false,cal=false;
 function doReload(){if(state==='play'&&shells<2&&reload<=0)reload=.5}
 function shoot(){
   if(upright())return;
-  if(state!=='play'){if(performance.now()-endAt>700){
+  if(state!=='play'){if(coarse&&!asked)return;if(performance.now()-endAt>700){
     // gyro: aim at the circle before every stage
     if(gy&&!aiming){aiming=true;endAt=performance.now()-300}
     else{if(aiming){aiming=false;cal=true;yaw0=null}start()}}return}
@@ -109,10 +109,10 @@ c.addEventListener('contextmenu',e=>e.preventDefault());
 addEventListener('keydown',e=>{if(e.key.toLowerCase()==='r')doReload();if(e.key===' '){e.preventDefault();shoot()}});
 
 const btn=document.getElementById('gy');
-let seen=false,off={x:0,y:0};
+let seen=false,asked=false,off={x:0,y:0};
 function tilt(e){
   if(e.beta==null)return;
-  if(!seen){seen=true;gy=true;world();birds=[];btn.textContent='Gyro aim: on'}
+  if(!seen){seen=true;gy=true;world();birds=[];btn.textContent='Gyro aim: on';if(state!=='play'){aiming=true;endAt=performance.now()-300}}
   if(!gy)return;
   const k=Math.PI/180,a=e.alpha*k,b=e.beta*k,q=e.gamma*k;
   const X=-Math.cos(a)*Math.sin(q)-Math.sin(a)*Math.sin(b)*Math.cos(q),Y=-Math.sin(a)*Math.sin(q)+Math.cos(a)*Math.sin(b)*Math.cos(q),Z=-Math.cos(b)*Math.cos(q);
@@ -126,15 +126,19 @@ function tilt(e){
   off={x:Math.max(-.35*VW,Math.min(.35*VW,dy*VW/1.1)),y:Math.max(-.25*VH,Math.min(.25*VH,-dp*VH/.9))};
   cam={x:Math.max(0,Math.min(W-VW,(W-VW)/2+dy*VW/.85)),y:Math.max(0,Math.min(H-VH,(H-VH)/2-(pit-pit0)*VH/.6))};
 }
-btn.addEventListener('click',async()=>{
-  audio();
+async function enable(){
+  asked=true;audio();
   if(gy){gy=false;seen=false;cal=false;aiming=false;yaw0=null;removeEventListener('deviceorientation',tilt);world();birds=[];aim={x:W/2,y:H/2};btn.textContent='Gyro aim: off';return}
   try{const D=window.DeviceOrientationEvent;
     if(D&&D.requestPermission&&await D.requestPermission()!=='granted')throw 0;
     addEventListener('deviceorientation',tilt);
     setTimeout(()=>{if(!seen)btn.textContent='Gyro not available here'},1500);
   }catch(e){btn.textContent='Gyro not allowed here'}
-});
+}
+btn.addEventListener('click',enable);
+// gyro turns on by itself: iPhones require one tap first, other phones none
+c.addEventListener('click',()=>{if(coarse&&!asked&&!upright())enable()});
+if(coarse&&window.DeviceOrientationEvent&&!window.DeviceOrientationEvent.requestPermission)enable();
 function update(dt){
   if(gy||coarse){aim={x:cam.x+VW/2+(gy?off.x:0),y:cam.y+VH*.45+(gy?off.y:0)};sw={...aim}}
   btn.style.display=coarse&&!upright()&&state!=='play'?'block':'none';
