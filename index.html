@@ -17,7 +17,8 @@ canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair;u
 <script>
 const c=document.getElementById('c'),g=c.getContext('2d');
 let VW,VH,cam={x:0,y:0},gy=false,yaw0=null,pit0=0;
-const world=()=>{W=gy?VW*2.2:VW;H=gy?VH*1.25:VH;cam=gy?{x:(W-VW)/2,y:(H-VH)/2}:{x:0,y:0}};
+const wide=()=>gy||matchMedia('(pointer:coarse)').matches;
+const world=()=>{W=wide()?VW*2.2:VW;H=wide()?VH*1.25:VH;cam=wide()?{x:(W-VW)/2,y:(H-VH)/2}:{x:0,y:0}};
 let W,H,U,birds=[],pellets=[],shots=[],notes=[],aim={x:0,y:0},shells=2,score=0,time=60,state='start',reload=0,flash=0,spawn=0,best=0,last=0,endAt=0;
 try{best=+localStorage.getItem('birdsight-best')||0}catch(e){}
 function size(){const r=c.getBoundingClientRect(),d=devicePixelRatio||1;VW=r.width;VH=r.height;world();yaw0=null;U=Math.max(.8,Math.min(1.3,Math.min(VW,VH)/600));c.width=VW*d;c.height=VH*d;g.setTransform(d,0,0,d,0,0);aim={x:W/2,y:H/2}}
@@ -82,7 +83,12 @@ function step(q,dt){
   if(!q.got&&q.near)notes.push({...q.near,life:1});
   return false;
 }
-function move(e){if(gy){if(e.type==='pointerdown')yaw0=null;return}const r=c.getBoundingClientRect();aim={x:e.clientX-r.left,y:e.clientY-r.top}}
+let drag=null;
+function move(e){if(gy){if(e.type==='pointerdown')yaw0=null;return}
+  // phones without gyro: the gun stays centred and dragging swings the view
+  if(coarse){if(e.type==='pointermove'&&drag&&drag.id===e.pointerId)cam={x:Math.max(0,Math.min(W-VW,cam.x+(e.clientX-drag.x)*1.6)),y:Math.max(0,Math.min(H-VH,cam.y+(e.clientY-drag.y)*1.6))};
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY};return}
+  const r=c.getBoundingClientRect();aim={x:e.clientX-r.left,y:e.clientY-r.top}}
 // phones: one thumb aims, the other presses FIRE
 let fid=null;
 const onFire=e=>{const r=c.getBoundingClientRect();return Math.hypot(e.clientX-r.left-(VW-72),e.clientY-r.top-(VH-72))<62};
@@ -123,7 +129,7 @@ btn.addEventListener('click',async()=>{
   }catch(e){btn.textContent='Gyro not allowed here'}
 });
 function update(dt){
-  if(gy){aim={x:cam.x+VW/2+off.x,y:cam.y+VH*.45+off.y};sw={...aim}}
+  if(gy||coarse){aim={x:cam.x+VW/2+(gy?off.x:0),y:cam.y+VH*.45+(gy?off.y:0)};sw={...aim}}
   btn.style.display=coarse&&!upright()&&state!=='play'?'block':'none';
   if(upright())return;
   flash-=dt;sw=sw||{...aim};const e=1-Math.exp(-dt*13);sw={x:sw.x+(aim.x-sw.x)*e,y:sw.y+(aim.y-sw.y)*e};pellets=pellets.filter(p=>(p.life-=dt)>0);
@@ -133,7 +139,7 @@ function update(dt){
   time-=dt;
   if(time<=0){state=stage<10?'clear':'over';time=0;endAt=performance.now();if(score>best){best=score;try{localStorage.setItem('birdsight-best',best)}catch(e){}}}
   if(reload>0&&(reload-=dt)<=0)shells=2;
-  if((spawn-=dt)<=0&&birds.length<Math.min(7,3+Math.ceil(stage/2))+(gy?3:0)){addBird();spawn=(.6+Math.random())/(1+stage*.12)}
+  if((spawn-=dt)<=0&&birds.length<Math.min(7,3+Math.ceil(stage/2))+((gy||coarse)?3:0)){addBird();spawn=(.6+Math.random())/(1+stage*.12)}
   for(const b of birds)if(b.come&&!b.hit){b.s*=1+b.come*dt*.42*Math.min(1.8,.9+stage*.09);b.x+=b.come*(b.x-W/2)*dt*.15;b.z=b.s<.65*U?2:b.s<1*U?1:0}
   birds=birds.filter(b=>!b.come||b.hit||(b.s<1.7*U&&b.s>.3*U));
   for(const b of birds){b.t+=dt*(b.vx*b.vx>(W*.45)**2?22:15);if(b.hit)b.vy+=600*dt;b.x+=b.vx*dt;b.y+=b.vy*dt;if(!b.hit&&b.vy>0&&b.y>H*.68)b.vy*=-1}
@@ -189,7 +195,7 @@ var sw;
 function muzzle(){const t=sw||aim;return[t.x,t.y+11*U-(flash>0?22*U:0)]}
 // the shooter's view: eye behind the breech, looking down the rib to the bead
 function drawSight(){
-  const [wx,wy]=muzzle(),mx=wx-cam.x,my=wy-cam.y,bx=VW/2+(mx-VW/2)*.45,by=VH*1.07+(flash>0?14:0);
+  const [wx,wy]=muzzle(),mx=wx-cam.x,my=wy-cam.y,bx=VW/2,by=VH*1.07+(flash>0?14:0);
   const dx=mx-bx,dy=my-by,L=Math.hypot(dx,dy)||1,nx=-dy/L,ny=dx/L;
   const P=(f,o)=>[bx+dx*f+nx*o*U,by+dy*f+ny*o*U];
   const lit=(f,a,b,...c)=>shade(...P(f,a),...P(f,b),...c);
@@ -230,7 +236,7 @@ function draw(){
   if(flash>0){const [fx,fy]=muzzle();oval('#ffd34dcc',fx,fy,14*U,14*U);oval('#fff',fx,fy,6*U,6*U)}
   g.restore();
   drawSight();
-  if(gy&&state==='play'){if(birds.some(b=>b.x<cam.x&&b.x>0))text('◀',24,VH/2,28);if(birds.some(b=>b.x>cam.x+VW&&b.x<W))text('▶',VW-24,VH/2,28)}
+  if((gy||coarse)&&state==='play'){if(birds.some(b=>b.x<cam.x&&b.x>0))text('◀',24,VH/2,28);if(birds.some(b=>b.x>cam.x+VW&&b.x<W))text('▶',VW-24,VH/2,28)}
   text('Score '+score,16,32,22,'left');text(`Stage ${stage}/10`,VW/2,32,18);text(Math.ceil(time)+'s',VW-16,32,22,'right');
   for(let i=0;i<2;i++){g.fillStyle=i<shells?'#c8362f':'#ffffff30';g.fillRect(16+i*22,VH-52,14,30);if(i<shells){g.fillStyle='#d9ae4a';g.fillRect(16+i*22,VH-30,14,8)}}
   if(coarse&&state==='play'){oval('#fff6dc',VW-72,VH-72,50,50);oval(reload>0?'#6b6b6b':'#c8362f',VW-72,VH-72,45,45);text('FIRE',VW-72,VH-65,20)}
