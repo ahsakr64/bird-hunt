@@ -119,9 +119,8 @@ function tilt(e){
   const yaw=Math.atan2(X,Y),pit=Math.asin(Math.max(-1,Math.min(1,Z)));
   if(yaw0===null){yaw0=yaw;pit0=pit}
   let dy=Math.atan2(Math.sin(yaw-yaw0),Math.cos(yaw-yaw0));
-  // turning past the edge drags the centre along, so turning back responds at once
+  // centre stays where you calibrated, however far you turn
   const over=(v,m)=>v-Math.max(-m,Math.min(m,v));
-  yaw0+=over(dy,.51);dy-=over(dy,.51);pit0+=over(pit-pit0,.23);
   const dp=pit-pit0;
   off={x:Math.max(-.35*VW,Math.min(.35*VW,dy*VW/1.1)),y:Math.max(-.25*VH,Math.min(.25*VH,-dp*VH/.9))};
   cam={x:Math.max(0,Math.min(W-VW,(W-VW)/2+dy*VW/.85)),y:Math.max(0,Math.min(H-VH,(H-VH)/2-(pit-pit0)*VH/.6))};
