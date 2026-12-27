@@ -56,10 +56,13 @@ function boom(){
   for(let i=0;i<n;i++)d[i]=Math.max(-1,Math.min(1,d[i]))*Math.min(1,(n-i)/(R*.2));
   const src=A.createBufferSource();src.buffer=buf;src.connect(A.destination);src.start();
 }
+let calib=false;
 function doReload(){if(state==='play'&&shells<2&&reload<=0)reload=.5}
 function shoot(){
   if(upright())return;
-  if(state!=='play'){if(performance.now()-endAt>700)start();return}
+  if(state!=='play'){if(performance.now()-endAt>700){
+    // with the gyro on, ask for a calibration tap before each stage
+    if(gy&&!calib){calib=true;endAt=performance.now()-300}else{calib=false;start()}}return}
   if(reload>0)return;
   if(!shells){doReload();return}
   sw={...aim};shells--;used++;flash=.09;boom();
@@ -114,7 +117,10 @@ function tilt(e){
   const X=-Math.cos(a)*Math.sin(q)-Math.sin(a)*Math.sin(b)*Math.cos(q),Y=-Math.sin(a)*Math.sin(q)+Math.cos(a)*Math.sin(b)*Math.cos(q),Z=-Math.cos(b)*Math.cos(q);
   const yaw=Math.atan2(X,Y),pit=Math.asin(Math.max(-1,Math.min(1,Z)));
   if(yaw0===null){yaw0=yaw;pit0=pit}
-  const dy=Math.atan2(Math.sin(yaw-yaw0),Math.cos(yaw-yaw0));
+  let dy=Math.atan2(Math.sin(yaw-yaw0),Math.cos(yaw-yaw0));
+  // turning past the edge drags the centre along, so turning back responds at once
+  const over=(v,m)=>v-Math.max(-m,Math.min(m,v));
+  yaw0+=over(dy,.51);dy-=over(dy,.51);pit0+=over(pit-pit0,.23);
   const dp=pit-pit0;
   off={x:Math.max(-.35*VW,Math.min(.35*VW,dy*VW/1.1)),y:Math.max(-.25*VH,Math.min(.25*VH,-dp*VH/.9))};
   cam={x:Math.max(0,Math.min(W-VW,(W-VW)/2+dy*VW/.85)),y:Math.max(0,Math.min(H-VH,(H-VH)/2-(pit-pit0)*VH/.6))};
@@ -249,6 +255,7 @@ function draw(){
     text(state==='start'?'Tap or click to start':state==='clear'?`Tap for stage ${stage+1}`:'Tap or click to play again',VW/2,VH*.56,20);
     text(state==='over'?`Best total: ${best}`:'10 stages, 30 seconds each.',VW/2,VH*.63,16);
   }
+  if(calib&&gy&&state!=='play'){g.fillStyle='#23344df2';g.fillRect(0,0,VW,VH);text('Calibrate your aim',VW/2,VH*.32,34);text('Hold the phone sideways, comfortably,',VW/2,VH*.48,19);text('and point it straight ahead.',VW/2,VH*.57,19);text('Then tap to set centre and start',VW/2,VH*.74,22)}
 }
 function loop(t){const dt=Math.min((t-last)/1000,.05);last=t;update(dt);draw();if(upright()){g.fillStyle='#23344d';g.fillRect(0,0,VW,VH);text('Turn your phone sideways',VW/2,VH*.45,24);text('to play Bird Hunt',VW/2,VH*.45+34,18)}requestAnimationFrame(loop)}
 requestAnimationFrame(loop);
